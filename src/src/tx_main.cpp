@@ -1247,6 +1247,12 @@ void ApplySerialUid(const uint8_t *newUid)
   config.SetRate(index);
   syncSpamCounter = 100;
   syncSpamCounterAfterRateChange = 100;
+#elif defined(Regulatory_Domain_FCC_915)
+  // Match the 915M RX boot rate instead of retaining an old bind/model rate.
+  auto index = adjustPacketRateForBaud(enumRatetoIndex(RATE_LORA_200HZ));
+  config.SetRate(index);
+  syncSpamCounter = 100;
+  syncSpamCounterAfterRateChange = 100;
 #else
   auto index = adjustPacketRateForBaud(config.GetRate());
   syncSpamCounter = syncSpamAmount;
@@ -1714,6 +1720,10 @@ void setup()
       FHSSrandomiseFHSSsequence(uidMacSeedGet());
 #if defined(ELRS_CN_SINGLE_BAND)
       config.SetRate(enumRatetoIndex(RATE_LORA_1900_250HZ));
+#elif defined(Regulatory_Domain_FCC_915)
+      config.SetRate(enumRatetoIndex(RATE_LORA_200HZ));
+      syncSpamCounter = 100;
+      syncSpamCounterAfterRateChange = 100;
 #endif
       DBGLN("UID from serial store=(%d, %d, %d, %d, %d, %d)",
             UID[0], UID[1], UID[2], UID[3], UID[4], UID[5]);
