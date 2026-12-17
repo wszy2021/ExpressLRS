@@ -790,8 +790,8 @@ void RxConfig::Load()
 
 void RxConfig::CheckUpdateFlashedUid(bool skipDescrimCheck)
 {
-#if defined(Regulatory_Domain_CN_1900)
-    // 1.9G RX generates and persists its own UID; ignore flashed binding phrase
+#if defined(Regulatory_Domain_CN_1900) || defined(Regulatory_Domain_FCC_915)
+    // 1.9G/915M RX generates and persists its own UID; ignore flashed binding phrase
     return;
 #endif
     // No binding phrase flashed, nothing to do
@@ -958,7 +958,7 @@ void RxConfig::UpgradeUid(uint8_t *onLoanUid, uint8_t *boundUid)
     {
         memcpy(m_config.uid, onLoanUid, UID_LEN);
     }
-#if !defined(Regulatory_Domain_CN_1900)
+#if !defined(Regulatory_Domain_CN_1900) && !defined(Regulatory_Domain_FCC_915)
     // Compiled in UID? Bind to that
     else if (firmwareOptions.hasUID)
     {

@@ -68,7 +68,7 @@
 #endif
 // ARDUINO_CORE_INVERT_FIX PT1 end
 
-#if defined(TARGET_RX) && (defined(Regulatory_Domain_CN_1900) || defined(ELRS_CN_SINGLE_BAND) || defined(RADIO_LR1121))
+#if defined(TARGET_RX) && (defined(Regulatory_Domain_FCC_915) || defined(Regulatory_Domain_CN_1900) || defined(ELRS_CN_SINGLE_BAND) || defined(RADIO_LR1121))
 #define RX_SERIAL_UID_REPORT 1
 #endif
 
