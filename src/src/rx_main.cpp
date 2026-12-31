@@ -15,6 +15,7 @@
 #include "dynpower.h"
 #include "MeanAccumulator.h"
 #include "freqTable.h"
+#include "uid_mac.h"
 
 #include "rx-serial/SerialIO.h"
 #include "rx-serial/SerialNOOP.h"
@@ -1762,6 +1763,13 @@ static void generateRandomUid(uint8_t *uid)
     }
 #elif defined(PLATFORM_ESP8266)
     wifi_get_macaddr(STATION_IF, uid);
+#elif defined(PLATFORM_STM32)
+    uid[0] = (uint8_t)HAL_GetUIDw0();
+    uid[1] = (uint8_t)(HAL_GetUIDw0() >> 8);
+    uid[2] = (uint8_t)HAL_GetUIDw1();
+    uid[3] = (uint8_t)(HAL_GetUIDw1() >> 8);
+    uid[4] = (uint8_t)HAL_GetUIDw2();
+    uid[5] = (uint8_t)(HAL_GetUIDw2() >> 8);
 #else
     uint32_t seed = millis() ^ (uint32_t)(uintptr_t)uid;
     for (uint8_t i = 0; i < UID_LEN; i++)
@@ -1792,10 +1800,10 @@ static void writeUidFrame(uint8_t *frame, uint8_t len)
     }
 }
 
-static void sendSerialUidReport(uint8_t subcmd)
+static void sendSerialPairingFrame(uint8_t subcmd, const uint8_t *payload)
 {
     // C8 0C 32 C8 EC 10 [09|0A] [UID0..5] [CRC] — never send an all-zero UID
-    if (uidIsAllZero(UID))
+    if (uidIsAllZero(payload))
     {
         return;
     }
@@ -1808,7 +1816,7 @@ static void sendSerialUidReport(uint8_t subcmd)
     frame[4] = CRSF_ADDRESS_CRSF_RECEIVER;
     frame[5] = CRSF_COMMAND_SUBCMD_RX;
     frame[6] = subcmd;
-    memcpy(&frame[7], UID, UID_LEN);
+    memcpy(&frame[7], payload, UID_LEN);
     if (uidIsAllZero(&frame[7]))
     {
         return;
@@ -1816,11 +1824,57 @@ static void sendSerialUidReport(uint8_t subcmd)
     frame[13] = crsf_crc.calc(&frame[2], 11);
 
     writeUidFrame(frame, sizeof(frame));
+}
+
+static void sendSerialUidReport(uint8_t subcmd)
+{
+    sendSerialPairingFrame(subcmd, UID);
     ++g_rxUidReport;
+}
+
+static void handleSerialFcMac(uint32_t now)
+{
+    uint8_t fcMac[6];
+    if (connectionState >= MODE_STATES || !telemetry.GetPendingFcMac(fcMac))
+        return;
+
+    if (!config.HasFcMac() || memcmp(fcMac, config.GetFcMac(), sizeof(fcMac)) != 0)
+    {
+        // Stop RF with the old UID before updating its CRC, hopping and IQ.
+        InBindingMode = false;
+        MspReceiver.ResetState();
+        LostConnection(false);
+        Radio.SetTxIdleMode();
+        uint8_t rxMac[UID_LEN];
+        generateRandomUid(rxMac); // Hardware MAC on ESP32/ESP8266.
+        uidFromMacs(rxMac, fcMac, UID);
+        config.SetUID(UID);
+        config.SetFcMac(fcMac);
+        config.Commit();
+
+        OtaUpdateCrcInitFromUid();
+        FHSSrandomiseFHSSsequence(uidMacSeedGet());
+        FHSSsetCurrIndex(0);
+        OtaNonce = 0;
+        LockRFmode = false;
+        SetRFLinkRate(ExpressLRS_nextAirRateIndex, false);
+        RFmodeLastCycled = now;
+        Radio.RXnb();
+        devicesTriggerEvent();
+        DBGLN("FC MAC changed, generated paired UID");
+    }
+
+    // Every valid request gets an echo, including retransmissions. Discard an
+    // old UID ACK so reporting restarts even if the previous session had ended.
+    telemetry.ShouldAckSerialUid();
+    sendSerialPairingFrame(CRSF_COMMAND_SUBCMD_RX_SET_FC_MAC, fcMac);
+    serialUidReportActive = true;
+    lastSerialUidReportMs = now - 30;
 }
 
 static void handleSerialUidReport(uint32_t now)
 {
+    handleSerialFcMac(now);
     if (!serialUidReportActive)
     {
         return;
@@ -1871,6 +1925,12 @@ static void setupBindingFromConfig()
     if (isWeakUid(UID))
     {
         generateRandomUid(UID);
+        if (config.HasFcMac())
+        {
+            uint8_t rxMac[UID_LEN];
+            memcpy(rxMac, UID, UID_LEN);
+            uidFromMacs(rxMac, config.GetFcMac(), UID);
+        }
         config.SetUID(UID);
         config.Commit();
         DBGLN("Generated unique UID=(%d, %d, %d, %d, %d, %d)",

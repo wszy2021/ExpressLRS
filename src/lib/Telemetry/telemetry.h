@@ -33,6 +33,7 @@ public:
     bool ShouldCallUpdateModelMatch();
     bool ShouldSendDeviceFrame();
     bool ShouldAckSerialUid();
+    bool GetPendingFcMac(uint8_t *mac);
     void CheckCrsfBatterySensorDetected();
     void SetCrsfBatterySensorDetected();
     bool GetCrsfBatterySensorDetected() const { return crsfBatterySensorDetected; }
@@ -60,6 +61,8 @@ private:
     bool callUpdateModelMatch;
     bool sendDeviceFrame;
     bool callSerialUidAck;
+    bool fcMacPending;
+    uint8_t pendingFcMac[6];
     bool crsfBatterySensorDetected;
     bool crsfBaroSensorDetected;
     uint8_t modelMatchId;

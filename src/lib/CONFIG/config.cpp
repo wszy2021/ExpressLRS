@@ -769,6 +769,18 @@ void RxConfig::Load()
         return;
     }
 
+    // V10 only appends FC MAC storage. Preserve the complete V9 config and UID.
+    if (version == 9)
+    {
+        memset(m_config.fcMac, 0, sizeof(m_config.fcMac));
+        m_config.hasFcMac = 0;
+        m_config.version = RX_CONFIG_VERSION | RX_CONFIG_MAGIC;
+        m_modified = true;
+        Commit();
+        CheckUpdateFlashedUid(false);
+        return;
+    }
+
     // Can't upgrade from version <4, or when flashing a previous version, just use defaults.
     if (version < 4 || version > RX_CONFIG_VERSION)
     {
@@ -1040,6 +1052,13 @@ RxConfig::Commit()
 }
 
 // Setters
+void RxConfig::SetFcMac(const uint8_t *mac)
+{
+    memcpy(m_config.fcMac, mac, sizeof(m_config.fcMac));
+    m_config.hasFcMac = 1;
+    m_modified = true;
+}
+
 void
 RxConfig::SetUID(uint8_t* uid)
 {

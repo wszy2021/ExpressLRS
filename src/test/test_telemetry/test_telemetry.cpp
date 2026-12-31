@@ -4,8 +4,10 @@
 #include <telemetry.h>
 #include "CRSF.h"
 #include "common.h"
+#include "uid_mac.h"
 
 Telemetry telemetry;
+uint8_t UID[UID_LEN] = {};
 uint32_t ChannelData[CRSF_NUM_CHANNELS];      // Current state of channels, CRSF format
 
 int sendData(uint8_t *data, int length)
@@ -334,12 +336,88 @@ void test_prioritised_settings_entry_messages(void)
 }
 
 // Unity setup/teardown
+void test_fc_mac_command()
+{
+    telemetry.ResetState();
+    uint8_t frame[] = {0xEC, 12, 0x32, 0xEC, 0xC8, 0x10, 0x0B,
+                       0x02, 0x12, 0x34, 0x56, 0x78, 0x9A, 0};
+    frame[13] = crsf_crc.calc(&frame[2], 11);
+    TEST_ASSERT_EQUAL(sizeof(frame), sendData(frame, sizeof(frame)));
+    uint8_t mac[6];
+    TEST_ASSERT_TRUE(telemetry.GetPendingFcMac(mac));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(&frame[7], mac, 6);
+    TEST_ASSERT_FALSE(telemetry.GetPendingFcMac(mac));
+    uint8_t size, payload[CRSF_MAX_PACKET_LEN];
+    TEST_ASSERT_FALSE(telemetry.GetNextPayload(&size, payload));
+
+    // Retries must still be delivered after the previous command was consumed.
+    sendData(frame, sizeof(frame));
+    TEST_ASSERT_TRUE(telemetry.GetPendingFcMac(mac));
+    sendData(frame, sizeof(frame));
+    telemetry.ResetState();
+    TEST_ASSERT_FALSE(telemetry.GetPendingFcMac(mac));
+}
+
+void test_fc_mac_reject_invalid_frames()
+{
+    telemetry.ResetState();
+    uint8_t frame[] = {0xEC, 12, 0x32, 0xEC, 0xC8, 0x10, 0x0B,
+                       0x02, 0x12, 0x34, 0x56, 0x78, 0x9A, 0};
+    uint8_t mac[6];
+    // Corrupt CRC, then wrong sender, wrong destination, zero and broadcast MACs.
+    frame[13] = crsf_crc.calc(&frame[2], 11) ^ 1;
+    sendDataWithoutCheck(frame, sizeof(frame));
+    TEST_ASSERT_FALSE(telemetry.GetPendingFcMac(mac));
+    frame[4] = CRSF_ADDRESS_RADIO_TRANSMITTER;
+    frame[13] = crsf_crc.calc(&frame[2], 11);
+    sendData(frame, sizeof(frame));
+    TEST_ASSERT_FALSE(telemetry.GetPendingFcMac(mac));
+    frame[4] = CRSF_ADDRESS_FLIGHT_CONTROLLER;
+    frame[3] = CRSF_ADDRESS_CRSF_TRANSMITTER;
+    frame[13] = crsf_crc.calc(&frame[2], 11);
+    sendData(frame, sizeof(frame));
+    TEST_ASSERT_FALSE(telemetry.GetPendingFcMac(mac));
+    frame[3] = CRSF_ADDRESS_CRSF_RECEIVER;
+    for (unsigned i = 7; i < 13; ++i) frame[i] = 0;
+    frame[13] = crsf_crc.calc(&frame[2], 11);
+    sendData(frame, sizeof(frame));
+    TEST_ASSERT_FALSE(telemetry.GetPendingFcMac(mac));
+    for (unsigned i = 7; i < 13; ++i) frame[i] = 0xff;
+    frame[13] = crsf_crc.calc(&frame[2], 11);
+    sendData(frame, sizeof(frame));
+    TEST_ASSERT_FALSE(telemetry.GetPendingFcMac(mac));
+    // Valid CRC but missing the last MAC byte.
+    frame[1] = 11;
+    frame[12] = crsf_crc.calc(&frame[2], 10);
+    sendData(frame, 13);
+    TEST_ASSERT_FALSE(telemetry.GetPendingFcMac(mac));
+}
+
+void test_uid_from_mac_pair()
+{
+    const uint8_t rx[] = {0x02, 1, 2, 3, 4, 5};
+    uint8_t fc[] = {0x02, 6, 7, 8, 9, 10};
+    uint8_t uid[6], same[6], changed[6];
+    uidFromMacs(rx, fc, uid);
+    uidFromMacs(rx, fc, same);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(uid, same, 6);
+    TEST_ASSERT_TRUE(UID_IS_BOUND(uid));
+    fc[5] ^= 1;
+    uidFromMacs(rx, fc, changed);
+    TEST_ASSERT_NOT_EQUAL(0, memcmp(uid, changed, 6));
+    uidFromMacs(fc, rx, changed);
+    TEST_ASSERT_NOT_EQUAL(0, memcmp(uid, changed, 6));
+}
+
 void setUp() {}
 void tearDown() {}
 
 int main(int argc, char **argv)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_fc_mac_command);
+    RUN_TEST(test_fc_mac_reject_invalid_frames);
+    RUN_TEST(test_uid_from_mac_pair);
     RUN_TEST(test_function_uart_in);
     RUN_TEST(test_function_bootloader_called);
     RUN_TEST(test_function_battery);

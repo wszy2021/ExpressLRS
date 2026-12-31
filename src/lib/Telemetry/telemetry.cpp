@@ -123,6 +123,18 @@ bool Telemetry::ShouldAckSerialUid()
     return ack;
 }
 
+bool Telemetry::GetPendingFcMac(uint8_t *mac)
+{
+#if defined(PLATFORM_ESP32) && SOC_CPU_CORES_NUM > 1
+    std::lock_guard<std::mutex> lock(mutex);
+#endif
+    if (!fcMacPending)
+        return false;
+    memcpy(mac, pendingFcMac, sizeof(pendingFcMac));
+    fcMacPending = false;
+    return true;
+}
+
 bool Telemetry::ShouldSendDeviceFrame()
 {
     bool deviceFrame = sendDeviceFrame;
@@ -159,6 +171,8 @@ void Telemetry::CheckCrsfBaroSensorDetected()
 
 void Telemetry::ResetState()
 {
+    callSerialUidAck = false;
+    fcMacPending = false;
     telemetry_state = TELEMETRY_IDLE;
     currentTelemetryByte = 0;
     prioritizedCount = 0;
@@ -252,6 +266,31 @@ bool Telemetry::processInternalTelemetryPackage(uint8_t *package)
             && header->payload[1] == CRSF_COMMAND_SUBCMD_RX_BIND))
         {
             callEnterBind = true;
+            return true;
+        }
+        // FC MAC commands are consumed locally; apply them in the RX main loop.
+        if (header->frame_size == 12
+            && header->orig_addr == CRSF_ADDRESS_FLIGHT_CONTROLLER
+            && (header->dest_addr == CRSF_ADDRESS_CRSF_RECEIVER
+                || header->dest_addr == CRSF_ADDRESS_FLIGHT_CONTROLLER)
+            && header->payload[0] == CRSF_COMMAND_SUBCMD_RX
+            && header->payload[1] == CRSF_COMMAND_SUBCMD_RX_SET_FC_MAC)
+        {
+            bool allZero = true;
+            bool allFF = true;
+            for (unsigned i = 0; i < sizeof(pendingFcMac); ++i)
+            {
+                allZero &= header->payload[i + 2] == 0;
+                allFF &= header->payload[i + 2] == 0xff;
+            }
+            if (!allZero && !allFF)
+            {
+#if defined(PLATFORM_ESP32) && SOC_CPU_CORES_NUM > 1
+                std::lock_guard<std::mutex> lock(mutex);
+#endif
+                memcpy(pendingFcMac, &header->payload[2], sizeof(pendingFcMac));
+                fcMacPending = true;
+            }
             return true;
         }
         // FC ack: only stop reporting when the FC echoes THIS receiver's UID.

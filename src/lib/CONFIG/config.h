@@ -16,7 +16,7 @@
 #define RX_CONFIG_MAGIC     (0b10U << 30)
 
 #define TX_CONFIG_VERSION   7U
-#define RX_CONFIG_VERSION   9U
+#define RX_CONFIG_VERSION   10U
 
 #if defined(TARGET_TX)
 
@@ -240,6 +240,8 @@ typedef struct __attribute__((packed)) {
                 teamracePitMode:1;  // FUTURE: Enable pit mode when disabling model
     uint8_t     targetSysId;
     uint8_t     sourceSysId;
+    uint8_t     fcMac[6];
+    uint8_t     hasFcMac;
 } rx_config_t;
 
 class RxConfig
@@ -253,6 +255,8 @@ public:
     // Getters
     bool     GetIsBound() const;
     const uint8_t* GetUID() const { return m_config.uid; }
+    bool HasFcMac() const { return m_config.hasFcMac == 1; }
+    const uint8_t* GetFcMac() const { return m_config.fcMac; }
 #if defined(PLATFORM_ESP8266)
     uint8_t  GetPowerOnCounter() const;
 #else
@@ -281,6 +285,7 @@ public:
 
     // Setters
     void SetUID(uint8_t* uid);
+    void SetFcMac(const uint8_t *mac);
     void SetPowerOnCounter(uint8_t powerOnCounter);
     void SetModelId(uint8_t modelId);
     void SetPower(uint8_t power);
